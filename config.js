@@ -110,6 +110,7 @@ window.loadFrostlineConfig = async function () {
   config.controls.tapBottomFraction ??= .24;
   config.controls.swipeShortPixels ??= 22;
   config.controls.swipeLongPixels ??= 88;
+  Object.entries({holdSeconds:.22,stickStartPixels:14,stickRangePixels:70,stickBrakePixels:45,traverseDegrees:80,flickSeconds:.3,tiltEnabled:true,tiltDeadDegrees:8,tiltFullDegrees:32}).forEach(([k,v])=>config.controls[k]??=v);
   const yetiFrames = {"yetiWhiteIdle":["yetis",0,0,30,34],"yetiWhiteRunL":["yetis",30,0,30,34],"yetiWhiteRunR":["yetis",60,0,30,34],"yetiAvalancheIdle":["yetis",90,0,30,34],"yetiAvalancheRunL":["yetis",120,0,30,34],"yetiAvalancheRunR":["yetis",150,0,30,34],"yetiStalkerIdle":["yetis",180,0,30,34],"yetiStalkerRunL":["yetis",210,0,30,34],"yetiStalkerRunR":["yetis",240,0,30,34]};
   yetiFrames.yetiStiltwalkerIdle=['stiltwalker',0,0,24,38];
   yetiFrames.werewolfIdle=['werewolf',0,0,32,40];

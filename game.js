@@ -2605,6 +2605,7 @@ window.FROSTLINE_READY = (async () => {
     const k=state.input;let x=0,y=0,held=false;
     if(k.tap?.until>clock){held=true;x=k.tap.key==='left'?-1:k.tap.key==='right'?1:0;y=k.tap.key==='down'?1:0;}else if(k.tap)delete k.tap;
     if(k.pointer?.direction){held=true;x=k.pointer.direction==='right'?1:k.pointer.direction==='left'?-1:0;y=k.pointer.direction==='down'?1:k.pointer.direction==='up'?-1:0;}
+    if(k.stickHeld)held=true;
     if(k.left||k.right||k.up||k.down){held=true;x=(k.right?1:0)-(k.left?1:0);y=(k.down?1:0)-(k.up?1:0);}
     return {x,y,held};
   }
@@ -5036,7 +5037,7 @@ window.FROSTLINE_READY = (async () => {
     return pool.reduce((a,b)=>Math.hypot(a.x-p.x,a.y-p.y)<Math.hypot(b.x-p.x,b.y-p.y)?a:b);
   }
   function hud() {
-    drawLegendaryVeil();
+    drawLegendaryVeil();drawTouchSticks();
     const p=state.p,run=state.course;
     ctx.fillStyle='rgba(241,246,255,.93)';ctx.fillRect(0,0,W,67);
     line(18,66,W-18,66,'#cfdfd7');
@@ -5151,6 +5152,85 @@ window.FROSTLINE_READY = (async () => {
   function resize() {
     const r=canvas.getBoundingClientRect();H=clamp(Math.round(W*(r.height||S.render.defaultHeight)/(r.width||S.render.width)),S.render.minHeight,S.render.maxHeight);canvas.width=W;canvas.height=H;ctx.imageSmoothingEnabled=false;state.cam.y=state.p.y-H*S.render.playerScreenY/ZOOM;
   }
+  // ---- Phone controls ----
+  // Tap: one steering step the moment the finger lands (left/right half; bottom strip = straight down).
+  // Hold or drag: a thumb joystick from where the finger is; slide sideways to lean, push up to brake, lift to keep the line.
+  // Two thumbs down: brake (the up key). Quick flick down: straight downhill. Tilting the phone steers when no finger is down.
+  const touches=new Map(),tilt={on:false,asked:false,roll:0,active:false,armed:true};
+  const touchSide=t=>t.sy>=H*(1-S.controls.tapBottomFraction)?'down':t.sx<W/2?'left':'right';
+  function touchBrake(on){
+    if(on===!!state.input.touchBrake)return;state.input.touchBrake=on;state.input.up=on;state.control='pointer';
+    if(on&&startMoving())keyboardDirection('up');
+  }
+  function steerHeading(h){
+    const p=state.p,C=S.controls;if(p.air>0||p.awaitingInput||!state.started)return;
+    h=clamp(h,-Math.PI/2,Math.PI/2);p.desiredHeading=h;p.releasing=false;
+    p.mode=Math.abs(h)>=C.traverseDegrees*Math.PI/180?'traverse':'slide';
+    state.keyboardStep=clamp(Math.round(h/(C.stepDegrees*Math.PI/180)),-3,3);state.control='pointer';
+  }
+  function startStick(t,fromDrag){
+    t.mode='stick';t.baseCx=fromDrag?t.startCx:t.cx;t.baseCy=fromDrag?t.startCy:t.cy;t.bx=fromDrag?t.sx:t.x;t.by=fromDrag?t.sy:t.y;
+    // A drag means "joystick from the start": undo the instant tap step. A still hold keeps it.
+    t.baseHeading=fromDrag?t.headingBefore:state.p.desiredHeading;
+    if(Math.cos(t.baseHeading)<0)t.baseHeading=0;
+  }
+  function updateStick(t){
+    const C=S.controls,dx=t.cx-t.baseCx,dy=t.cy-t.baseCy;
+    if(dy<-C.stickBrakePixels){touchBrake(true);return;}
+    if(state.input.touchBrake&&touches.size<2)touchBrake(false);
+    steerHeading(t.baseHeading+dx/C.stickRangePixels*Math.PI/2);
+  }
+  function touchDown(e){
+    const c=pointerCoords(e),t={id:e.pointerId,sx:c.x,sy:c.y,x:c.x,y:c.y,cx:e.clientX,cy:e.clientY,startCx:e.clientX,startCy:e.clientY,t0:performance.now(),mode:'tap',headingBefore:state.p.desiredHeading};
+    touches.set(e.pointerId,t);try{canvas.setPointerCapture(e.pointerId);}catch{}requestTiltPermission();tilt.armed=false;tilt.active=false;state.control='pointer';
+    if(touches.size>=2){for(const o of touches.values())o.mode='brake';touchBrake(true);return;}
+    if(Math.cos(t.headingBefore)<0)t.headingBefore=0;
+    pointerSteer(touchSide(t));
+  }
+  function touchMove(e){
+    const t=touches.get(e.pointerId);if(!t)return;const c=pointerCoords(e),C=S.controls;Object.assign(t,{x:c.x,y:c.y,cx:e.clientX,cy:e.clientY});
+    const dx=e.clientX-t.startCx,dy=e.clientY-t.startCy,age=(performance.now()-t.t0)/1000;
+    if(t.mode==='tap'&&age<C.flickSeconds&&dy>=C.swipeShortPixels&&dy>Math.abs(dx)*1.2){t.mode='flicked';pointerSteer('down');return;}
+    if(t.mode==='tap'&&Math.abs(dx)>=C.stickStartPixels)startStick(t,true);
+    if(t.mode==='stick')updateStick(t);
+  }
+  function touchUp(e){
+    const t=touches.get(e.pointerId);if(!t)return;touches.delete(e.pointerId);
+    if(t.mode==='brake'){touchBrake(false);for(const o of touches.values())if(o.mode==='brake')startStick(o,false);}
+    else if(state.input.touchBrake&&![...touches.values()].some(o=>o.mode==='brake'))touchBrake(false);
+  }
+  function clearTouches(){touches.clear();touchBrake(false);state.input.stickHeld=false;}
+  function requestTiltPermission(){
+    if(tilt.asked||!S.controls.tiltEnabled)return;tilt.asked=true;const D=window.DeviceOrientationEvent;if(!D)return;
+    // iPhone asks once (needs this touch as the gesture); elsewhere events simply start arriving.
+    listenTilt();if(typeof D.requestPermission==='function')D.requestPermission().catch(()=>{});
+  }
+  function listenTilt(){
+    window.addEventListener('deviceorientation',e=>{
+      if(e.gamma==null||e.beta==null)return;const a=((screen.orientation?.angle??window.orientation??0)+360)%360;
+      tilt.roll=a===90?e.beta:a===270?-e.beta:a===180?-e.gamma:e.gamma;tilt.on=true;
+    });
+  }
+  // Called once per animation frame: holds become joysticks, tilt steers while no finger is down.
+  function updateTouchControls(){
+    const now=performance.now(),C=S.controls;let stick=false;
+    for(const t of touches.values()){if(t.mode==='tap'&&now-t.t0>=C.holdSeconds*1000)startStick(t,false);if(t.mode==='stick'){updateStick(t);stick=true;}}
+    let tilting=false;
+    if(tilt.on&&!touches.size&&state.started&&!state.sceneCard){
+      // A touch disarms tilt until the phone is level again, so a slightly tilted grip never fights your taps.
+      const over=Math.abs(tilt.roll)-C.tiltDeadDegrees;if(over<=0)tilt.armed=true;
+      if(over>0&&tilt.armed){tilting=true;tilt.active=true;steerHeading(Math.sign(tilt.roll)*Math.min(1,over/(C.tiltFullDegrees-C.tiltDeadDegrees))*Math.PI/2);}
+      else if(tilt.active){tilt.active=false;steerHeading(0);}
+    }
+    state.input.stickHeld=stick||tilting;
+  }
+  function drawTouchSticks(){
+    for(const t of touches.values()){
+      if(t.mode!=='stick')continue;const r=S.controls.stickRangePixels*W/canvas.getBoundingClientRect().width;
+      ctx.save();ctx.globalAlpha=.22;ctx.strokeStyle='#ffffff';ctx.lineWidth=3;ctx.beginPath();ctx.arc(t.bx,t.by,r,0,TAU);ctx.stroke();
+      ctx.globalAlpha=.4;ctx.fillStyle='#ffffff';ctx.beginPath();ctx.arc(clamp(t.x,t.bx-r,t.bx+r),t.y,r*.32,0,TAU);ctx.fill();ctx.restore();
+    }
+  }
   function pointerCoords(e){const r=canvas.getBoundingClientRect();return {x:(e.clientX-r.left)*W/r.width,y:(e.clientY-r.top)*H/r.height};}
   const activePointers=new Set();
   canvas.addEventListener('pointerdown',e=>{
@@ -5159,7 +5239,7 @@ window.FROSTLINE_READY = (async () => {
     if(state.deathAnimation)return;
     if(state.sceneCard){dismissSceneCard();return;}
     if(state.deathTimer||state.liftTimer||state.p.fall>0)return;
-    // A second finger is reserved for the upcoming touch controls; for now it is ignored.
+    if(e.pointerType!=='mouse'){touchDown(e);return;}
     if(activePointers.size>1){if(state.input.pointer)state.input.pointer.multiTouch=true;return;}
     const p=pointerCoords(e);state.control='pointer';
     state.input.pointer={id:e.pointerId,sx:p.x,sy:p.y,...p,clientStartX:e.clientX,clientStartY:e.clientY,direction:null,presses:0,handled:false,multiTouch:false};canvas.setPointerCapture(e.pointerId);
@@ -5167,20 +5247,20 @@ window.FROSTLINE_READY = (async () => {
   });
   // Screen-reader activation has no pointerdown; ignore a held ski gesture's trailing click.
   canvas.addEventListener('click',e=>{if(state.sceneCard&&e.detail===0)dismissSceneCard();});
-  canvas.addEventListener('pointermove',e=>{if(state.input.pointer?.id!==e.pointerId)return;e.preventDefault();updateSwipe(e);});
-  canvas.addEventListener('pointerup',e=>{activePointers.delete(e.pointerId);if(state.input.pointer?.id!==e.pointerId)return;e.preventDefault();updateSwipe(e);finishPointerTap(e);releasePointer();});const cancel=e=>{activePointers.delete(e.pointerId);if(state.input.pointer?.id===e.pointerId)releasePointer();};canvas.addEventListener('pointercancel',cancel);canvas.addEventListener('lostpointercapture',cancel);window.addEventListener('pointerup',e=>activePointers.delete(e.pointerId));window.addEventListener('pointercancel',e=>activePointers.delete(e.pointerId));
+  canvas.addEventListener('pointermove',e=>{if(touches.has(e.pointerId)){e.preventDefault();touchMove(e);return;}if(state.input.pointer?.id!==e.pointerId)return;e.preventDefault();updateSwipe(e);});
+  canvas.addEventListener('pointerup',e=>{activePointers.delete(e.pointerId);if(touches.has(e.pointerId)){e.preventDefault();touchUp(e);return;}if(state.input.pointer?.id!==e.pointerId)return;e.preventDefault();updateSwipe(e);finishPointerTap(e);releasePointer();});const cancel=e=>{activePointers.delete(e.pointerId);if(touches.has(e.pointerId))touchUp(e);if(state.input.pointer?.id===e.pointerId)releasePointer();};canvas.addEventListener('pointercancel',cancel);canvas.addEventListener('lostpointercapture',cancel);window.addEventListener('pointerup',e=>activePointers.delete(e.pointerId));window.addEventListener('pointercancel',e=>activePointers.delete(e.pointerId));
   const sceneHeldKeys=new Set();
   window.addEventListener('keydown',e=>{if(state.deathAnimation){e.preventDefault();sceneHeldKeys.add(e.code);return;}if(state.sceneCard&&!e.target?.closest?.('dialog,#install-app')){e.preventDefault();sceneHeldKeys.add(e.code);if(!e.repeat&&!['Shift','Control','Alt','Meta'].includes(e.key))dismissSceneCard();return;}if(sceneHeldKeys.has(e.code)){e.preventDefault();return;}if(e.target?.closest?.('button,dialog,a,input,textarea,select,[contenteditable]'))return;const debugEnemy={KeyR:'burrower',KeyT:'werewolf'}[e.code]??{r:'burrower',t:'werewolf'}[e.key.toLowerCase()];if(debugEnemy&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey){if(!e.repeat&&debugEncounterEnemy(debugEnemy))e.preventDefault();return;}if(e.code==='KeyL'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey){e.preventDefault();if(!e.repeat)debugLegendBay(0);return;}if(e.code==='KeyP'&&!e.ctrlKey&&!e.metaKey&&!e.altKey){e.preventDefault();if(!e.repeat)toggleDayNight();return;}const difficultyStep=['[','-'].includes(e.key)?-1:[']','+','='].includes(e.key)?1:e.code==='BracketLeft'||e.code==='NumpadSubtract'?-1:e.code==='BracketRight'||e.code==='NumpadAdd'?1:0;if(difficultyStep&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&(!e.shiftKey||['+','[',']'].includes(e.key))){if(!e.repeat&&debugEndlessDifficulty(difficultyStep)){e.preventDefault();return;}}const letter={q:10,w:11,e:12,y:13,u:14,i:15,o:16,f:17,g:18}[e.key.toLowerCase()]??{KeyQ:10,KeyW:11,KeyE:12,KeyY:13,KeyU:14,KeyI:15,KeyO:16,KeyF:17,KeyG:18}[e.code];if(letter&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey){if(e.repeat&&(state.endless||!state.course&&state.zone.kind==='start')){e.preventDefault();return;}if(!e.repeat&&debugEndlessArea(letter)){e.preventDefault();return;}}const number=Number(e.key)||Number(e.code.match(/^(?:Digit|Numpad)([1-9])$/)?.[1]);if(number>=1&&number<=9&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey){if(!e.repeat&&debugEndlessArea(number)){e.preventDefault();return;}}const key={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down',a:'left',d:'right',w:'up',s:'down'}[e.key];if(key){e.preventDefault();if((state.p.awaitingInput&&e.repeat)||!startMoving())return;state.input[key]=true;keyboardDirection(key,e.repeat);}if(e.code==='Space')e.preventDefault();if(e.key.toLowerCase()==='m'&&!e.repeat){state.muted=!state.muted;save();announce(state.muted?'SOUND OFF':'SOUND ON','',C.teal,1);}});
   window.addEventListener('keyup',e=>{sceneHeldKeys.delete(e.code);const key={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down',a:'left',d:'right',w:'up',s:'down'}[e.key];if(key)state.input[key]=false;});
-  window.addEventListener('blur',()=>{activePointers.clear();delete state.input.tap;sceneHeldKeys.clear();state.input.left=state.input.right=state.input.up=state.input.down=false;if(state.input.pointer)releasePointer();});
+  window.addEventListener('blur',()=>{activePointers.clear();clearTouches();delete state.input.tap;sceneHeldKeys.clear();state.input.left=state.input.right=state.input.up=state.input.down=false;if(state.input.pointer)releasePointer();});
   window.addEventListener('resize',resize);
   document.addEventListener('visibilitychange',()=>{lastTime=0;accumulator=0;});
-  function frame(t) {const elapsed=lastTime?Math.min(S.simulation.maxFrameSeconds,(t-lastTime)/1000):0;lastTime=t;if(!document.hidden){accumulator+=elapsed;while(accumulator>=S.simulation.stepSeconds){step(S.simulation.stepSeconds);accumulator-=S.simulation.stepSeconds;}render();}requestAnimationFrame(frame);}
+  function frame(t) {const elapsed=lastTime?Math.min(S.simulation.maxFrameSeconds,(t-lastTime)/1000):0;lastTime=t;if(!document.hidden){updateTouchControls();accumulator+=elapsed;while(accumulator>=S.simulation.stepSeconds){step(S.simulation.stepSeconds);accumulator-=S.simulation.stepSeconds;}render();}requestAnimationFrame(frame);}
   startMeadow();resize();state.liftRoutes.push({x0:S.lift.x,x1:S.lift.x,y0:S.lift.startY,y1:Infinity});ensureWorld(true);
   // Keep embedded fallbacks for editable atlases, but decode only textures this config uses.
   const requiredTextures=new Set([...Object.values(atlas).map(frame=>frame[0]),'hillSmall','hillLarge','legendDragon','legendMountain','legendKitsune','stageIcons','mapPickup',...Object.keys(CREATURE_ART).map(n=>'creature:'+n)]);
   const loaded=Promise.all(Object.entries(window.FROSTLINE_ASSETS).filter(([key])=>requiredTextures.has(key)||key.startsWith('scene:')).map(([key,src])=>new Promise((resolve,reject)=>{const im=new Image();im.onload=()=>{images[key]=im;resolve();};im.onerror=()=>reject(new Error('Cannot load sprite atlas: '+key));im.src=src;})));
   loaded.then(()=>{ready=true;window.FrostlineApp?.ready();initLegendShowcaseControls();initRouteMapButton();if(['legends','creatures'].includes(new URLSearchParams(location.search).get('showcase')))debugLegendBay(Math.max(0,LEGEND_KINDS.indexOf(new URLSearchParams(location.search).get('creature'))));else if(S.endless.autoStart)autoStartEndless();else if(S.arcade.autoStart)autoStartArcade();render();requestAnimationFrame(frame);}).catch(window.showFrostlineError);
   // Kept out of the UI: deterministic hooks for simulation and renderer checks.
-  window.Frostline={debugLegendBay,labState,get clock(){return clock;},legendaryKinds:LEGEND_KINDS,liftX,debugEncounterEnemy,debugEndlessDifficulty,debugEndlessArea,debugAreas:ENDLESS_DEBUG_AREAS,config:S,state,stages,atlas,loaded,step,render,startCourse,creditRun,makeVillage,hit,triggerAmbush,addChasers,startMoving,resize,launch,playerPose,keyboardDirection,releasePointer,ensureWorld,updateWildlife,updateSkiers,crashSkier,endlessPressure,endlessScaleAt,obstacleClearance,encounterPathX,encounterClearance,endlessTownAt,extendEndless,die,resetSummit,patchAt,onRoad,entity,topSpeed,viewBounds,humanArea,lakeContains,pickWarningChaser,isNight,toggleDayNight,get ready(){return ready;},get height(){return H;}};
+  window.Frostline={debugLegendBay,labState,get clock(){return clock;},get touchDebug(){return {touches:touches.size,modes:[...touches.values()].map(t=>t.mode),tilt:{...tilt}};},legendaryKinds:LEGEND_KINDS,liftX,debugEncounterEnemy,debugEndlessDifficulty,debugEndlessArea,debugAreas:ENDLESS_DEBUG_AREAS,config:S,state,stages,atlas,loaded,step,render,startCourse,creditRun,makeVillage,hit,triggerAmbush,addChasers,startMoving,resize,launch,playerPose,keyboardDirection,releasePointer,ensureWorld,updateWildlife,updateSkiers,crashSkier,endlessPressure,endlessScaleAt,obstacleClearance,encounterPathX,encounterClearance,endlessTownAt,extendEndless,die,resetSummit,patchAt,onRoad,entity,topSpeed,viewBounds,humanArea,lakeContains,pickWarningChaser,isNight,toggleDayNight,get ready(){return ready;},get height(){return H;}};
 })().catch(window.showFrostlineError);

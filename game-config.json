@@ -2371,7 +2371,16 @@
     "stepDegrees": 30,
     "tapBottomFraction": 0.24,
     "swipeShortPixels": 22,
-    "swipeLongPixels": 88
+    "swipeLongPixels": 88,
+    "holdSeconds": 0.22,
+    "stickStartPixels": 14,
+    "stickRangePixels": 70,
+    "stickBrakePixels": 45,
+    "traverseDegrees": 80,
+    "flickSeconds": 0.3,
+    "tiltEnabled": true,
+    "tiltDeadDegrees": 8,
+    "tiltFullDegrees": 32
   },
   "jump": {
     "baseSeconds": 1.05,

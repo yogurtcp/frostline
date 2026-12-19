@@ -4349,6 +4349,50 @@
           "type": "number",
           "exclusiveMinimum": 0,
           "description": "Legacy long-swipe threshold retained for compatibility; no longer affects steering. Must exceed swipeShortPixels."
+        },
+        "holdSeconds": {
+          "type": "number",
+          "description": "A touch held this long becomes a thumb joystick",
+          "minimum": 0
+        },
+        "stickStartPixels": {
+          "type": "number",
+          "description": "Sideways drag that turns a tap into a joystick at once",
+          "minimum": 0
+        },
+        "stickRangePixels": {
+          "type": "number",
+          "description": "Joystick drag for a full 90 degree lean",
+          "minimum": 0
+        },
+        "stickBrakePixels": {
+          "type": "number",
+          "description": "Pushing the joystick up this far brakes",
+          "minimum": 0
+        },
+        "traverseDegrees": {
+          "type": "number",
+          "description": "Headings beyond this are traverses",
+          "minimum": 0
+        },
+        "flickSeconds": {
+          "type": "number",
+          "description": "A downward flick within this time points straight downhill",
+          "minimum": 0
+        },
+        "tiltEnabled": {
+          "type": "boolean",
+          "description": "Tilting the phone steers when no finger is down"
+        },
+        "tiltDeadDegrees": {
+          "type": "number",
+          "description": "Tilt ignored inside this angle",
+          "minimum": 0
+        },
+        "tiltFullDegrees": {
+          "type": "number",
+          "description": "Tilt angle for a full 90 degree lean",
+          "minimum": 0
         }
       }
     },
