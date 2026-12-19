@@ -1944,3 +1944,7 @@ User: holding and steering on the phone did nothing, and they wanted the keyboar
 - Per-frame `updateTouchControls()` runs in frame(). The test hook is `Frostline.touchDebug`.
 - New controls.* settings are in config, schema and config.js. README, CONFIG.md and the canvas aria-label are updated.
 - Verified on an emulated Pixel 7 with CDP touch events and synthetic deviceorientation (scratch bench touch.cjs): taps step instantly, two taps, flick, hold to stick, drag right and left to traverse, push up to brake, lift, an immediate drag, two thumbs, tilt right/left/level, and a tilted grip with a tap. No page errors. Landscape tilt signs and iOS permission are untested on real hardware.
+
+## 183. Overlapping thumb taps no longer brake (2026-12-19)
+
+User: some taps did nothing. Cause: with fast alternating thumbs the next touch lands before the previous lifts, and any second touch triggered the two-thumb brake instead of a step. Now every touch steps on landing; braking needs two fingers resting together for `controls.brakeHoldSeconds` 0.15 (and holds do not turn into sticks while two are resting). Tested: two quick overlapping taps (left then right) give one step each and never brake; two thumbs held 260 ms brake.

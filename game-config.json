@@ -2373,6 +2373,7 @@
     "swipeShortPixels": 22,
     "swipeLongPixels": 88,
     "holdSeconds": 0.22,
+    "brakeHoldSeconds": 0.15,
     "stickStartPixels": 14,
     "stickRangePixels": 70,
     "stickBrakePixels": 45,

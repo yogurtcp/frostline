@@ -5183,7 +5183,6 @@ window.FROSTLINE_READY = (async () => {
   function touchDown(e){
     const c=pointerCoords(e),t={id:e.pointerId,sx:c.x,sy:c.y,x:c.x,y:c.y,cx:e.clientX,cy:e.clientY,startCx:e.clientX,startCy:e.clientY,t0:performance.now(),mode:'tap',headingBefore:state.p.desiredHeading};
     touches.set(e.pointerId,t);try{canvas.setPointerCapture(e.pointerId);}catch{}requestTiltPermission();tilt.armed=false;tilt.active=false;state.control='pointer';
-    if(touches.size>=2){for(const o of touches.values())o.mode='brake';touchBrake(true);return;}
     if(Math.cos(t.headingBefore)<0)t.headingBefore=0;
     pointerSteer(touchSide(t));
   }
@@ -5214,7 +5213,10 @@ window.FROSTLINE_READY = (async () => {
   // Called once per animation frame: holds become joysticks, tilt steers while no finger is down.
   function updateTouchControls(){
     const now=performance.now(),C=S.controls;let stick=false;
-    for(const t of touches.values()){if(t.mode==='tap'&&now-t.t0>=C.holdSeconds*1000)startStick(t,false);if(t.mode==='stick'){updateStick(t);stick=true;}}
+    // Two fingers resting together for brakeHoldSeconds = brake. Quick alternating thumb taps overlap only briefly, so they stay taps.
+    const resting=[...touches.values()].filter(t=>t.mode==='tap'||t.mode==='brake');
+    if(resting.length>=2&&resting.every(t=>now-t.t0>=C.brakeHoldSeconds*1000)){for(const t of resting)t.mode='brake';touchBrake(true);}
+    for(const t of touches.values()){if(t.mode==='tap'&&now-t.t0>=C.holdSeconds*1000&&!(resting.length>=2))startStick(t,false);if(t.mode==='stick'){updateStick(t);stick=true;}}
     let tilting=false;
     if(tilt.on&&!touches.size&&state.started&&!state.sceneCard){
       // A touch disarms tilt until the phone is level again, so a slightly tilted grip never fights your taps.
